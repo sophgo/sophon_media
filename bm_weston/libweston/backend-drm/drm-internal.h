@@ -683,7 +683,7 @@ struct drm_output {
 
 	struct drm_fb *dumb[2];
 	struct weston_renderbuffer *renderbuffer[2];
-	int dma_buf_fd[2];
+	void *ion_mem;   /* struct drm_ion_mem*, non-NULL when the output buffers come from bmlib */
 	int current_image;
 
 	struct vaapi_recorder *recorder;
@@ -868,6 +868,9 @@ drm_fb_unref(struct drm_fb *fb);
 struct drm_fb *
 drm_fb_create_dumb(struct drm_device *device, int width, int height,
 		   uint32_t format);
+struct drm_fb *
+drm_fb_create_import(struct drm_device *device, int dmabuf_fd,
+		     int width, int height, uint32_t format, int stride);
 struct drm_fb *
 drm_fb_get_from_bo(struct gbm_bo *bo, struct drm_device *device,
 		   bool is_opaque, enum drm_fb_type type);

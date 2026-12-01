@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${prefix}
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: lcms2
+Description: LCMS Color Management Library
+Version: 2.12
+Libs: -L${libdir} -llcms2
+Libs.private: -lm -lpthread
+Cflags: -I${includedir}

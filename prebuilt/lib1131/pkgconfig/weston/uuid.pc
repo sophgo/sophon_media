@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: uuid
+Description: Universally unique id library
+Version: 2.37.2
+Libs: -L${libdir} -luuid
+Cflags: -I${includedir}/uuid -I${includedir}

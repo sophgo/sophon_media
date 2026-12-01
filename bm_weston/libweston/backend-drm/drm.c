@@ -69,6 +69,14 @@
 #include "linux-dmabuf-unstable-v1-server-protocol.h"
 #include "linux-explicit-synchronization.h"
 
+#include "bmlib_runtime.h"
+
+struct drm_ion_mem {
+	bm_device_mem_t mem[2];
+	void *vmem[2];
+};
+static bm_handle_t bm_handle = NULL;
+
 static const char default_seat[] = "seat0";
 
 static void
@@ -939,13 +947,6 @@ drm_output_apply_mode(struct drm_output *output)
 				   "new mode\n");
 			return -1;
 		}
-	} else {
-		drm_output_fini_egl(output);
-		if (drm_output_init_egl(output, b) < 0) {
-			weston_log("failed to init output egl state with "
-				   "new mode");
-			return -1;
-		}
 	}
 
 	if (device->atomic_modeset && !output->base.disable_planes)
@@ -1419,83 +1420,13 @@ static int get_dmabuf_fd(int drm_fd, uint32_t handle) {
     return prime.fd;
 }
 
-static int
-drm_output_init_pixman(struct drm_output *output, struct drm_backend *b)
+static void
+drm_output_free_buffers(struct drm_output *output)
 {
-	struct weston_renderer *renderer = output->base.compositor->renderer;
-	const struct pixman_renderer_interface *pixman = renderer->pixman;
-	struct drm_device *device = output->device;
-	int w = output->base.current_mode->width;
-	int h = output->base.current_mode->height;
 	unsigned int i;
-	const struct pixman_renderer_output_options options = {
-		.use_shadow = b->use_pixman_shadow,
-		.fb_size = { .width = w, .height = h },
-		.format = output->format
-	};
-
-	assert(options.format);
-
-	if (!options.format->pixman_format) {
-		weston_log("Unsupported pixel format %s\n",
-			   options.format->drm_format_name);
-		return -1;
-	}
+	struct drm_ion_mem *ho = (struct drm_ion_mem *)output->ion_mem;
 
 	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
-		output->dumb[i] = NULL;
-		output->renderbuffer[i] = NULL;
-		output->dma_buf_fd[i] = -1;
-	}
-
-	if (pixman->output_create(&output->base, &options) < 0)
-		goto err;
-
-	/* FIXME error checking */
-	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
-		output->dumb[i] = drm_fb_create_dumb(device, w, h,
-						     options.format->format);
-		if (!output->dumb[i]) {
-			weston_log("[ERROR] drm_output_init_pixman: drm_fb_create_dumb[%d] failed!\n", i);
-			goto err;
-		}
-
-		output->dma_buf_fd[i] = get_dmabuf_fd(
-			output->dumb[i]->fd, output->dumb[i]->handles[0]);
-		if (output->dma_buf_fd[i] < 0) {
-			weston_log("[ERROR] drm_output_init_pixman: get_dmabuf_fd[%d] failed!\n", i);
-			goto err;
-		}
-
-		output->renderbuffer[i] =
-			pixman->create_image_from_dmabuf(&output->base,
-						      options.format, w, h,
-						      output->dumb[i]->map,
-						      output->dumb[i]->strides[0],
-						      output->dma_buf_fd[i]);
-		if (!output->renderbuffer[i]) {
-			weston_log("[ERROR] drm_output_init_pixman: create_image_from_dmabuf[%d] failed!\n", i);
-			goto err;
-		}
-
-		pixman_region32_init_rect(&output->renderbuffer[i]->damage,
-					  output->base.x, output->base.y,
-					  output->base.width,
-					  output->base.height);
-	}
-
-	weston_log("DRM: output %s %s shadow framebuffer.\n", output->base.name,
-		   b->use_pixman_shadow ? "uses" : "does not use");
-
-	return 0;
-
-err:
-	weston_log("[ERROR] drm_output_init_pixman: cleanup due to error\n");
-	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
-		if (output->dma_buf_fd[i] >= 0) {
-			close(output->dma_buf_fd[i]);
-			output->dma_buf_fd[i] = -1;
-		}
 		if (output->renderbuffer[i]) {
 			weston_renderbuffer_unref(output->renderbuffer[i]);
 			output->renderbuffer[i] = NULL;
@@ -1505,6 +1436,151 @@ err:
 			output->dumb[i] = NULL;
 		}
 	}
+	if (ho) {
+		for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
+			if (ho->vmem[i]) {
+				bm_mem_unmap_device_mem(bm_handle, ho->vmem[i], ho->mem[i].size);
+				ho->vmem[i] = NULL;
+			}
+			if (ho->mem[i].u.device.device_addr) {
+				bm_free_device(bm_handle, ho->mem[i]);
+				ho->mem[i] = bm_mem_null();
+			} else if (ho->mem[i].u.device.dmabuf_fd >= 0) {
+				close(ho->mem[i].u.device.dmabuf_fd);
+			}
+			ho->mem[i].u.device.dmabuf_fd = -1;
+		}
+		free(ho);
+	}
+	output->ion_mem = NULL;
+}
+
+static int
+drm_output_init_pixman(struct drm_output *output, struct drm_backend *b)
+{
+	struct weston_renderer *renderer = output->base.compositor->renderer;
+	const struct pixman_renderer_interface *pixman = renderer->pixman;
+	struct drm_device *device = output->device;
+	int w = output->base.current_mode->width;
+	int h = output->base.current_mode->height;
+	unsigned int i;
+	bool ion_mem_alloc;
+	const struct pixman_renderer_output_options options = {
+		.use_shadow = b->use_pixman_shadow,
+		.fb_size = { .width = w, .height = h },
+		.format = output->format
+	};
+	struct drm_ion_mem *ho;
+
+	assert(options.format);
+
+	if (!options.format->pixman_format) {
+		weston_log("Unsupported pixel format %s\n",
+			   options.format->drm_format_name);
+		return -1;
+	}
+
+	ho = calloc(1, sizeof(struct drm_ion_mem));
+	if (!ho) {
+		weston_log("[ERROR] drm_output_init_pixman: ion_mem calloc failed!\n");
+		return -1;
+	}
+	output->ion_mem = ho;
+
+	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
+		output->dumb[i] = NULL;
+		output->renderbuffer[i] = NULL;
+		ho->mem[i].u.device.dmabuf_fd = -1;
+	}
+
+	/* ion_mem output is the default; set WESTON_OUTPUT_ION=0 to fall back to CMA dumb */
+	{
+		const char *e = getenv("WESTON_OUTPUT_ION");
+		ion_mem_alloc = (!e || strcmp(e, "0") != 0);
+	}
+	if (ion_mem_alloc && !bm_handle && bm_dev_request(&bm_handle, 0) != BM_SUCCESS) {
+		weston_log("ion_mem: bm_dev_request failed, fall back to dumb\n");
+		bm_handle = NULL;
+		ion_mem_alloc = false;
+	}
+
+	if (pixman->output_create(&output->base, &options) < 0)
+		goto err;
+
+	/* FIXME error checking */
+	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
+		if (ion_mem_alloc) {
+			int st = (w * 3 + 63) & ~63;
+			unsigned bytes = (unsigned)st * h;
+			unsigned long long v = 0;
+
+			if (bm_malloc_device_byte_heap(bm_handle, &ho->mem[i], 1, bytes) != BM_SUCCESS) {
+				weston_log("[ERROR] ion_mem malloc[%d] (%u) failed!\n", i, bytes);
+				goto err;
+			}
+			/* no-cache (write-combine) mapping: no invalidate/flush needed, so the
+			 * renderer stays unchanged while TDE receives the real device_addr. */
+			if (bm_mem_mmap_device_mem_no_cache(bm_handle, &ho->mem[i], &v) != BM_SUCCESS) {
+				weston_log("[ERROR] ion_mem mmap[%d] failed!\n", i);
+				goto err;
+			}
+			ho->vmem[i] = (void *)(uintptr_t)v;
+
+			output->dumb[i] = drm_fb_create_import(device, ho->mem[i].u.device.dmabuf_fd,
+							       w, h, options.format->format, st);
+			if (!output->dumb[i]) {
+				weston_log("[ERROR] drm_fb_create_import[%d] failed!\n", i);
+				goto err;
+			}
+			/* pass the real device_addr (not the fd): avoids per-blit dmabuf
+			 * map + cache maintenance in the TDE path that lagged the cursor. */
+			output->renderbuffer[i] =
+				pixman->create_image_from_dtr(&output->base,
+							      options.format, w, h,
+							      (uint32_t *)ho->vmem[i],
+							      st, ho->mem[i].u.device.device_addr);
+		} else {
+			output->dumb[i] = drm_fb_create_dumb(device, w, h,
+							     options.format->format);
+			if (!output->dumb[i]) {
+				weston_log("[ERROR] drm_output_init_pixman: drm_fb_create_dumb[%d] failed!\n", i);
+				goto err;
+			}
+
+			ho->mem[i].u.device.dmabuf_fd = get_dmabuf_fd(
+				output->dumb[i]->fd, output->dumb[i]->handles[0]);
+			if (ho->mem[i].u.device.dmabuf_fd < 0) {
+				weston_log("[ERROR] drm_output_init_pixman: get_dmabuf_fd[%d] failed!\n", i);
+				goto err;
+			}
+
+			output->renderbuffer[i] =
+				pixman->create_image_from_dtr(&output->base,
+							      options.format, w, h,
+							      output->dumb[i]->map,
+							      output->dumb[i]->strides[0],
+							      (uint64_t)ho->mem[i].u.device.dmabuf_fd);
+		}
+		if (!output->renderbuffer[i]) {
+			weston_log("[ERROR] drm_output_init_pixman: create_image_from_dtr[%d] failed!\n", i);
+			goto err;
+		}
+
+		pixman_region32_init_rect(&output->renderbuffer[i]->damage,
+					  output->base.x, output->base.y,
+					  output->base.width,
+					  output->base.height);
+	}
+
+	weston_log("DRM: output %s %s shadow framebuffer, buffers=%s.\n", output->base.name,
+		   b->use_pixman_shadow ? "uses" : "does not use",
+		   ion_mem_alloc ? "ion_mem" : "dumb");
+
+	return 0;
+
+err:
+	weston_log("[ERROR] drm_output_init_pixman: cleanup due to error\n");
+	drm_output_free_buffers(output);
 	pixman->output_destroy(&output->base);
 
 	return -1;
@@ -1515,7 +1591,6 @@ drm_output_fini_pixman(struct drm_output *output)
 {
 	struct weston_renderer *renderer = output->base.compositor->renderer;
 	struct drm_backend *b = output->backend;
-	unsigned int i;
 
 	/* Destroying the Pixman surface will destroy all our buffers,
 	 * regardless of refcount. Ensure we destroy them here. */
@@ -1527,21 +1602,7 @@ drm_output_fini_pixman(struct drm_output *output)
 		drm_plane_reset_state(output->scanout_plane);
 	}
 
-	for (i = 0; i < ARRAY_LENGTH(output->dumb); i++) {
-		if (output->dma_buf_fd[i] >= 0) {
-			close(output->dma_buf_fd[i]);
-			output->dma_buf_fd[i] = -1;
-		}
-
-		if (output->renderbuffer[i]) {
-			weston_renderbuffer_unref(output->renderbuffer[i]);
-			output->renderbuffer[i] = NULL;
-		}
-		if (output->dumb[i]) {
-			drm_fb_unref(output->dumb[i]);
-			output->dumb[i] = NULL;
-		}
-	}
+	drm_output_free_buffers(output);
 
 	renderer->pixman->output_destroy(&output->base);
 }
@@ -2172,9 +2233,6 @@ drm_output_enable(struct weston_output *base)
 			weston_log("Failed to init output pixman state\n");
 			goto err_planes;
 		}
-	} else if (drm_output_init_egl(output, b) < 0) {
-		weston_log("Failed to init output gl state\n");
-		goto err_planes;
 	}
 
 	drm_output_init_backlight(output);
@@ -2219,10 +2277,7 @@ drm_output_deinit(struct weston_output *base)
 		drm_pending_state_apply_sync(pending);
 	}
 
-	if (b->compositor->renderer->type == WESTON_RENDERER_PIXMAN)
-		drm_output_fini_pixman(output);
-	else
-		drm_output_fini_egl(output);
+	drm_output_fini_pixman(output);
 
 	drm_output_deinit_planes(output);
 	drm_output_detach_crtc(output);
@@ -3764,7 +3819,7 @@ drm_backend_create(struct weston_compositor *compositor,
 	compositor->backend = &b->base;
 
 	if (parse_gbm_format(config->gbm_format,
-			     pixel_format_get_info(DRM_FORMAT_XRGB8888),
+			pixel_format_get_info(DRM_FORMAT_RGB888),
 			     &b->format) < 0)
 		goto err_compositor;
 
@@ -3803,24 +3858,13 @@ drm_backend_create(struct weston_compositor *compositor,
 	if (config->additional_devices)
 		open_additional_devices(b, config->additional_devices);
 
-	if (config->renderer == WESTON_RENDERER_AUTO) {
-#ifdef BUILD_DRM_GBM
-		config->renderer = WESTON_RENDERER_GL;
-#else
+	if (config->renderer == WESTON_RENDERER_AUTO)
 		config->renderer = WESTON_RENDERER_PIXMAN;
-#endif
-	}
 
 	switch (config->renderer) {
 	case WESTON_RENDERER_PIXMAN:
 		if (init_pixman(b) < 0) {
 			weston_log("failed to initialize pixman renderer\n");
-			goto err_udev_dev;
-		}
-		break;
-	case WESTON_RENDERER_GL:
-		if (init_egl(b) < 0) {
-			weston_log("failed to initialize egl\n");
 			goto err_udev_dev;
 		}
 		break;

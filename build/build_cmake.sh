@@ -21,6 +21,10 @@ if [ $# -ge 2 ]; then
     PLATFORM=$2
 fi
 
+if [ $# -ge 3 ]; then
+    CHIP=$3
+fi
+
 echo "SOPHON_MEDIA BULLD PARAMETER"
 echo "CHIP = $CHIP, SUBTYPE = $SUBTYPE, PLATFORM = $PLATFORM, DEBUG = $DEBUG, GCC_V = $GCC_V"
 echo

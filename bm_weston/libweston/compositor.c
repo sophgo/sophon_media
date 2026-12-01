@@ -83,7 +83,6 @@
 #include "color.h"
 #include "output-capture.h"
 #include "pixman-renderer.h"
-#include "renderer-gl/gl-renderer.h"
 
 #include "weston-log-internal.h"
 
@@ -9093,28 +9092,9 @@ weston_compositor_init_renderer(struct weston_compositor *compositor,
 				enum weston_renderer_type renderer_type,
 				const struct weston_renderer_options *options)
 {
-	const struct gl_renderer_interface *gl_renderer;
-	const struct gl_renderer_display_options *gl_options;
 	int ret;
 
 	switch (renderer_type) {
-	case WESTON_RENDERER_GL:
-		gl_renderer = weston_load_module("gl-renderer.so",
-						 "gl_renderer_interface",
-						 LIBWESTON_MODULEDIR);
-		if (!gl_renderer)
-			return -1;
-
-		gl_options = container_of(options,
-					  struct gl_renderer_display_options,
-					  base);
-		ret = gl_renderer->display_create(compositor, gl_options);
-		if (ret < 0)
-			return ret;
-
-		compositor->renderer->gl = gl_renderer;
-		weston_log("Using GL renderer\n");
-		break;
 	case WESTON_RENDERER_PIXMAN:
 		ret = pixman_renderer_init(compositor);
 		if (ret < 0)

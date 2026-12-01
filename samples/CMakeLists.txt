@@ -67,6 +67,17 @@ if(ENABLE_ISP)
     list(APPEND SAMPLE_TARGETS test_ff_sns_xcode test_ocv_vidsensor)
 endif()
 
+# Qt window + dmabuf video samples running on sophon-weston; built only with ENABLE_WESTON
+# and a host wayland-scanner (needs the Qt5 and weston GUI sysroot in prebuilt).
+if(ENABLE_WESTON)
+    find_program(WESTON_SAMPLE_WAYLAND_SCANNER wayland-scanner)
+    if(WESTON_SAMPLE_WAYLAND_SCANNER)
+        list(APPEND SAMPLE_TARGETS test_qt_dmabuf test_qt_dmabuf_dec)
+    else()
+        message(WARNING "wayland-scanner not found; qt_dmabuf samples skipped")
+    endif()
+endif()
+
 # add sub-modules
 add_subdirectory(ff_video_decode)
 add_subdirectory(ff_video_encode)
@@ -91,6 +102,9 @@ add_subdirectory(gst/gst_bm_bmcv_transcode)
 if(ENABLE_ISP)
     add_subdirectory(ff_sns_xcode)
     add_subdirectory(ocv_vidsensor)
+endif()
+if(ENABLE_WESTON AND WESTON_SAMPLE_WAYLAND_SCANNER)
+    add_subdirectory(weston)
 endif()
 
 
@@ -136,6 +150,9 @@ set(BMMW_SAMPLES_SOURCE
 if(ENABLE_ISP)
     list(APPEND BMMW_SAMPLES_SOURCE ff_sns_xcode ocv_vidsensor)
 endif()
+if(ENABLE_WESTON AND WESTON_SAMPLE_WAYLAND_SCANNER)
+    list(APPEND BMMW_SAMPLES_SOURCE weston)
+endif()
 
 set(BMMW_SAMPLES_SOURCE_DIR ${BMMW_SAMPLES_SOURCE})
 list(TRANSFORM BMMW_SAMPLES_SOURCE_DIR PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
@@ -146,7 +163,7 @@ math(EXPR size_minus_1 "${size} - 1")
 foreach(index RANGE ${size_minus_1})
     list(GET BMMW_SAMPLES_SOURCE ${index} src_dir_name)
     list(GET BMMW_SAMPLES_SOURCE_DIR ${index} abs_dir_name)
-    FILE(GLOB srcs ${abs_dir_name}/*.cpp ${abs_dir_name}/*.c ${abs_dir_name}/*.h ${abs_dir_name}/*.hpp ${abs_dir_name}/Makefile)
+    FILE(GLOB srcs ${abs_dir_name}/*.cpp ${abs_dir_name}/*.c ${abs_dir_name}/*.h ${abs_dir_name}/*.hpp ${abs_dir_name}/Makefile ${abs_dir_name}/*.264)
     UNSET(INSTALL_SRCS)
     foreach(f ${srcs})
         get_filename_component(real_f ${f} REALPATH)

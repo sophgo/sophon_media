@@ -1,0 +1,6 @@
+prefix=${pcfiledir}/../../wayland-scanner
+wayland_scanner=${prefix}/bin/wayland-scanner
+
+Name: Wayland Scanner
+Description: Wayland scanner
+Version: 1.18.0

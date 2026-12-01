@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${prefix}
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: libevdev
+Description: Handler library for evdev events
+Version: 1.12.1
+Cflags: -I${includedir}/libevdev-1.0/
+Libs: -L${libdir} -levdev

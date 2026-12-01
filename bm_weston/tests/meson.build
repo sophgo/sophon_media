@@ -271,14 +271,6 @@ tests = [
 	},
 ]
 
-if get_option('renderer-gl')
-	tests += {
-		'name': 'vertex-clip',
-		'link_with': plugin_gl,
-	}
-
-endif
-
 if get_option('color-management-lcms')
 	if not dep_lcms2.found()
 		error('color-management-lcms tests require lcms2 which was not found. Or, you can use \'-Dcolor-management-lcms=false\'.')

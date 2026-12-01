@@ -16,7 +16,6 @@ plugin_headless = shared_library(
 		dep_libweston_private,
 		dep_libdrm_headers,
 		dep_lib_cairo_shared,
-		dep_lib_gl_borders,
 	],
 	name_prefix: '',
 	install: true,

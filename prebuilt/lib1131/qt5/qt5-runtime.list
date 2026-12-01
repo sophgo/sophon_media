@@ -1,0 +1,60 @@
+# sophon-qt runtime dependency list, derived from the NEEDED closure of the Qt libs + plugins:
+#   [system] already in the image -> Depends, [weston] from sophon-weston -> RPATH, [qt] shipped
+
+# [system] <soname> <providing package>
+system libX11.so.6 libx11-6
+system libXau.so.6 libxau6
+system libXdmcp.so.6 libxdmcp6
+system libbrotlicommon.so.1 libbrotli1
+system libbrotlidec.so.1 libbrotli1
+system libdrm.so.2 libdrm2
+system libfontconfig.so.1 libfontconfig1
+system libfreetype.so.6 libfreetype6
+system libglib-2.0.so.0 libglib2.0-0
+system libgobject-2.0.so.0 libglib2.0-0
+system libgssapi_krb5.so.2 libgssapi-krb5-2
+system libpng16.so.16 libpng16-16
+system libsystemd.so.0 libsystemd0
+system libudev.so.1 libudev1
+system libuuid.so.1 libuuid1
+system libxcb.so.1 libxcb1
+
+# [weston] <soname>
+weston libbsd.so.0
+weston libevdev.so.2
+weston libexpat.so.1
+weston libffi.so.8
+weston libgudev-1.0.so.0
+weston libinput.so.10
+weston libmd.so.0
+weston libmtdev.so.1
+weston libpcre.so.3
+weston libwacom.so.9
+weston libwayland-client.so.0
+weston libwayland-cursor.so.0
+weston libxkbcommon.so.0
+weston libz.so.1
+
+# [qt] <soname> <real file name>  (material in the shared sysroot prebuilt/lib1131/weston)
+qt libEGL.so.1 libEGL.so.1.1.0
+qt libGL.so.1 libGL.so.1.7.0
+qt libGLX.so.0 libGLX.so.0.0.0
+qt libGLdispatch.so.0 libGLdispatch.so.0.0.0
+qt libcap.so.2 libcap.so.2.44
+qt libdbus-1.so.3 libdbus-1.so.3.19.13
+qt libdouble-conversion.so.3 libdouble-conversion.so.3.1
+qt libgcrypt.so.20 libgcrypt.so.20.3.4
+qt libgpg-error.so.0 libgpg-error.so.0.32.1
+qt libgraphite2.so.3 libgraphite2.so.3.2.1
+qt libharfbuzz.so.0 libharfbuzz.so.0.20704.0
+qt libicudata.so.70 libicudata.so.70.1
+qt libicui18n.so.70 libicui18n.so.70.1
+qt libicuuc.so.70 libicuuc.so.70.1
+qt liblz4.so.1 liblz4.so.1.9.3
+qt liblzma.so.5 liblzma.so.5.2.5
+qt libmd4c.so.0 libmd4c.so.0.4.8
+qt libpcre2-16.so.0 libpcre2-16.so.0.10.4
+qt libwayland-egl.so.1 libwayland-egl.so.1.20.0
+qt libzstd.so.1 libzstd.so.1.4.8
+
+# counts: system=16 weston=14 qt=20

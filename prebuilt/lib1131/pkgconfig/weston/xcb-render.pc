@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${prefix}
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: XCB Render
+Description: XCB Render Extension
+Version: 1.14
+Requires.private: xcb
+Libs: -L${libdir} -lxcb-render
+Cflags: -I${includedir}

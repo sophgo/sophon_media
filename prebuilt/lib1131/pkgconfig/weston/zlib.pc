@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../../weston
+includedir=${prefix}/../../include/weston/
+libdir=${prefix}
+
+Name: zlib
+Description: zlib compression library
+Version: 1.2.11
+Libs: -L${libdir} -lz
+Cflags: -I${includedir}

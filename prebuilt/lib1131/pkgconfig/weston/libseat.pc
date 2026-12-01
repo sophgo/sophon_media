@@ -1,0 +1,15 @@
+prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+have_seatd=true
+have_logind=true
+have_builtin=true
+
+Name: libseat
+Description: Seat management library
+Version: 0.6.4
+Requires.private: libsystemd
+Libs: -L${libdir} -lseat
+Libs.private: -lrt
+Cflags: -I${includedir}

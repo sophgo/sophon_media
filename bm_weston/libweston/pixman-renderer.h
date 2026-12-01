@@ -53,13 +53,13 @@ struct pixman_renderer_interface {
 							     int height,
 							     uint32_t *ptr,
 							     int stride);
-	struct weston_renderbuffer *(*create_image_from_dmabuf)(struct weston_output *output,
+	struct weston_renderbuffer *(*create_image_from_dtr)(struct weston_output *output,
 							     const struct pixel_format_info *format,
 							     int width,
 							     int height,
 							     uint32_t *ptr,
 							     int stride,
-							     int dma_buf_fd);
+							     uint64_t dtr);
 	struct weston_renderbuffer *(*create_image)(struct weston_output *output,
 						    const struct pixel_format_info *format,
 						    int width, int height);

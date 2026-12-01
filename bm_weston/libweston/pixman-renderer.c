@@ -42,6 +42,7 @@
 #include "shared/signal.h"
 #include "shared/weston-drm-fourcc.h"
 #include "shared/xalloc.h"
+#include "linux-dmabuf.h"
 #include "bmcv_api_ext_c.h"
 
 #include <linux/input.h>
@@ -84,6 +85,8 @@ struct pixman_renderer {
 	pixman_image_t *debug_color;
 	struct weston_binding *debug_binding;
 
+	struct weston_drm_format_array supported_formats;
+
 	struct wl_signal destroy_signal;
 };
 
@@ -125,6 +128,70 @@ get_renderer(struct weston_compositor *ec)
 	return (struct pixman_renderer *)ec->renderer;
 }
 
+/*
+ * The TDE/bmcv compositor writes the composited frame into the output's
+ * device-side image (po->hw_image). On outputs whose CPU-side po->hw_buffer
+ * does not alias that device memory (e.g. the headless backend, where
+ * create_image() allocates the pixman buffer and the device image
+ * independently), hw_buffer never receives the composited pixels, so
+ * screenshots and read-back must be taken from hw_image. Map its device
+ * memory, invalidate the CPU cache so we observe the TDE writes, and wrap it
+ * as a pixman image aliasing the mapped bytes.
+ */
+struct pixman_hw_image_map {
+	bm_device_mem_t mem;
+	unsigned long long vmem;
+	pixman_image_t *image;
+};
+
+static bool
+pixman_output_map_hw_image(struct pixman_output_state *po,
+			   struct pixman_hw_image_map *map)
+{
+	int stride = 0;
+
+	*map = (struct pixman_hw_image_map){ 0 };
+
+	if (!po->hw_image || !po->hw_format)
+		return false;
+
+	pthread_mutex_lock(&bmcv_mutex);
+	if (bm_image_get_device_mem(po->hw_image[0], &map->mem) != BM_SUCCESS ||
+	    bm_mem_mmap_device_mem(handle, &map->mem, &map->vmem) != BM_SUCCESS) {
+		pthread_mutex_unlock(&bmcv_mutex);
+		map->vmem = 0;
+		return false;
+	}
+	bm_image_get_stride(po->hw_image[0], &stride);
+	bm_mem_invalidate_device_mem(handle, &map->mem);
+	pthread_mutex_unlock(&bmcv_mutex);
+
+	map->image = pixman_image_create_bits(po->hw_format->pixman_format,
+					      po->fb_size.width,
+					      po->fb_size.height,
+					      (uint32_t *)(uintptr_t)map->vmem,
+					      stride);
+	if (!map->image) {
+		bm_mem_unmap_device_mem(handle, (void *)(uintptr_t)map->vmem,
+					map->mem.size);
+		map->vmem = 0;
+		return false;
+	}
+
+	return true;
+}
+
+static void
+pixman_output_unmap_hw_image(struct pixman_hw_image_map *map)
+{
+	if (map->image)
+		pixman_image_unref(map->image);
+	if (map->vmem)
+		bm_mem_unmap_device_mem(handle, (void *)(uintptr_t)map->vmem,
+					map->mem.size);
+	*map = (struct pixman_hw_image_map){ 0 };
+}
+
 static int
 pixman_renderer_read_pixels(struct weston_output *output,
 			    const struct pixel_format_info *format, void *pixels,
@@ -132,11 +199,23 @@ pixman_renderer_read_pixels(struct weston_output *output,
 			    uint32_t width, uint32_t height)
 {
 	struct pixman_output_state *po = get_output_state(output);
+	struct pixman_hw_image_map map;
+	pixman_image_t *from;
 	pixman_image_t *out_buf;
+	bool mapped = false;
 
 	if (!po->hw_buffer) {
 		errno = ENODEV;
 		return -1;
+	}
+
+	/* Read back the device-side composite; fall back to the CPU buffer
+	 * only when there is no hw_image (pure-pixman outputs). */
+	if (pixman_output_map_hw_image(po, &map)) {
+		mapped = true;
+		from = map.image;
+	} else {
+		from = po->hw_buffer;
 	}
 
 	out_buf = pixman_image_create_bits(format->pixman_format,
@@ -146,7 +225,7 @@ pixman_renderer_read_pixels(struct weston_output *output,
 		(PIXMAN_FORMAT_BPP(format->pixman_format) / 8) * width);
 
 	pixman_image_composite32(PIXMAN_OP_SRC,
-				 po->hw_buffer, /* src */
+				 from, /* src */
 				 NULL /* mask */,
 				 out_buf, /* dest */
 				 x, y, /* src_x, src_y */
@@ -156,6 +235,8 @@ pixman_renderer_read_pixels(struct weston_output *output,
 				 po->fb_size.height /* height */);
 
 	pixman_image_unref(out_buf);
+	if (mapped)
+		pixman_output_unmap_hw_image(&map);
 
 	return 0;
 }
@@ -403,7 +484,8 @@ repaint_region(struct weston_paint_node *pnode,
 	else
 		filter = PIXMAN_FILTER_NEAREST;
 
-	if (ps->buffer_ref.buffer)
+	if (ps->buffer_ref.buffer &&
+	    ps->buffer_ref.buffer->type == WESTON_BUFFER_SHM)
 		wl_shm_buffer_begin_access(ps->buffer_ref.buffer->shm_buffer);
 
 	if (ev->alpha < 1.0) {
@@ -424,7 +506,8 @@ repaint_region(struct weston_paint_node *pnode,
 	if (mask_image)
 		pixman_image_unref(mask_image);
 
-	if (ps->buffer_ref.buffer)
+	if (ps->buffer_ref.buffer &&
+	    ps->buffer_ref.buffer->type == WESTON_BUFFER_SHM)
 		wl_shm_buffer_end_access(ps->buffer_ref.buffer->shm_buffer);
 
 	if (pr->repaint_debug)
@@ -690,6 +773,54 @@ pixman_renderer_do_capture_tasks(struct weston_output *output,
 	}
 }
 
+/*
+ * Framebuffer capture (screenshots). The composited frame lives in the
+ * device-side hw_image, so capture from a CPU mapping of it rather than from
+ * po->hw_buffer, which is only the composite target on pure-pixman outputs.
+ * The device memory is mapped lazily, i.e. only when a capture task is
+ * actually pending, to avoid per-repaint mmap/invalidate overhead.
+ */
+static void
+pixman_renderer_capture_framebuffer(struct weston_output *output)
+{
+	struct pixman_output_state *po = get_output_state(output);
+	struct pixman_hw_image_map map;
+	struct weston_capture_task *ct;
+	pixman_image_t *from = NULL;
+	bool mapped = false;
+
+	while ((ct = weston_output_pull_capture_task(output,
+				WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
+				po->fb_size.width, po->fb_size.height,
+				po->hw_format))) {
+		struct weston_buffer *buffer = weston_capture_task_get_buffer(ct);
+
+		assert(buffer->width == po->fb_size.width);
+		assert(buffer->height == po->fb_size.height);
+		assert(buffer->pixel_format->format == po->hw_format->format);
+
+		if (buffer->type != WESTON_BUFFER_SHM) {
+			weston_capture_task_retire_failed(ct, "pixman: unsupported buffer");
+			continue;
+		}
+
+		if (!from) {
+			if (pixman_output_map_hw_image(po, &map)) {
+				mapped = true;
+				from = map.image;
+			} else {
+				from = po->hw_buffer;
+			}
+		}
+
+		pixman_renderer_do_capture(buffer, from);
+		weston_capture_task_retire_complete(ct);
+	}
+
+	if (mapped)
+		pixman_output_unmap_hw_image(&map);
+}
+
 static void
 pixman_renderer_output_set_bm_image(struct weston_output *output,
 				  bm_image *buffer)
@@ -739,9 +870,7 @@ pixman_renderer_repaint_output(struct weston_output *output,
 	} else {
 		repaint_surfaces(output, &renderbuffer->damage);
 	}
-	pixman_renderer_do_capture_tasks(output,
-					 WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					 po->hw_buffer, po->hw_format);
+	pixman_renderer_capture_framebuffer(output);
 	pixman_region32_clear(&renderbuffer->damage);
 
 	wl_signal_emit(&output->frame_signal, output_damage);
@@ -893,6 +1022,117 @@ pixman_renderer_attach_shm(struct weston_surface *es, struct weston_buffer *buff
 	}
 }
 
+/* Formats the bmcv/TDE pipeline can consume as a packed 32-bit source. */
+static const uint32_t pixman_dmabuf_formats[] = {
+	DRM_FORMAT_ARGB8888,
+	DRM_FORMAT_XRGB8888,
+	DRM_FORMAT_ABGR8888,
+	DRM_FORMAT_XBGR8888,
+	DRM_FORMAT_RGB888,
+	DRM_FORMAT_BGR888,
+};
+
+static bool
+pixman_dmabuf_format_supported(uint32_t format)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_LENGTH(pixman_dmabuf_formats); i++)
+		if (pixman_dmabuf_formats[i] == format)
+			return true;
+
+	return false;
+}
+
+static bm_image_format_ext
+pixman_dmabuf_bm_format(uint32_t format)
+{
+	if (format == DRM_FORMAT_RGB888)
+		return FORMAT_RGB_PACKED;
+	if (format == DRM_FORMAT_BGR888)
+		return FORMAT_BGR_PACKED;
+	if (format == DRM_FORMAT_ABGR8888 || format == DRM_FORMAT_XBGR8888)
+		return FORMAT_ABGR_PACKED;
+
+	return FORMAT_ARGB_PACKED;
+}
+
+static const struct weston_drm_format_array *
+pixman_renderer_get_supported_formats(struct weston_compositor *ec)
+{
+	return &get_renderer(ec)->supported_formats;
+}
+
+/* Only single-plane, linear, packed-32bpp buffers are importable zero-copy. */
+static bool
+pixman_renderer_import_dmabuf(struct weston_compositor *ec,
+			      struct linux_dmabuf_buffer *dmabuf)
+{
+	struct dmabuf_attributes *attr = &dmabuf->attributes;
+
+	if (attr->n_planes != 1)
+		return false;
+	if (attr->modifier[0] != DRM_FORMAT_MOD_LINEAR &&
+	    attr->modifier[0] != DRM_FORMAT_MOD_INVALID)
+		return false;
+	if (!pixman_dmabuf_format_supported(attr->format))
+		return false;
+
+	return true;
+}
+
+/* Wrap the client dmabuf fd as a bm_image without copying: bmcv/TDE resolves
+ * the fd to a device address internally. */
+static void
+pixman_renderer_attach_dmabuf(struct weston_surface *es,
+			      struct weston_buffer *buffer,
+			      struct linux_dmabuf_buffer *dmabuf)
+{
+	struct pixman_surface_state *ps = get_surface_state(es);
+	struct dmabuf_attributes *attr = &dmabuf->attributes;
+	bm_device_mem_t input_addr = {0};
+	int stride = attr->stride[0];
+	int rowstride = stride ? stride : buffer->width * 4;
+
+	if (!buffer->pixel_format || !buffer->pixel_format->pixman_format) {
+		weston_log("Unsupported dmabuf format 0x%x\n", attr->format);
+		goto fail;
+	}
+
+	/* Pixman image carries dimensions/format only; the real pixels travel
+	 * through hw_image via bmcv, never touched on the CPU. */
+	ps->image = pixman_image_create_bits(buffer->pixel_format->pixman_format,
+		buffer->width, buffer->height, NULL, rowstride);
+	if (!ps->image)
+		goto fail;
+
+	pthread_mutex_lock(&bmcv_mutex);
+	if (ps->hw_image) {
+		bm_image_destroy(ps->hw_image);
+		free(ps->hw_image);
+		ps->hw_image = NULL;
+	}
+	pthread_mutex_unlock(&bmcv_mutex);
+
+	ps->hw_image = malloc(sizeof(bm_image));
+	bm_image_create(handle, buffer->height, buffer->width,
+		pixman_dmabuf_bm_format(attr->format), DATA_TYPE_EXT_1N_BYTE,
+		ps->hw_image, &rowstride);
+	input_addr = bm_mem_from_device((unsigned long long)attr->fd[0],
+		(unsigned long long)rowstride * buffer->height);
+	bm_image_attach(ps->hw_image[0], &input_addr);
+	return;
+
+fail:
+	if (ps->image) {
+		pixman_image_unref(ps->image);
+		ps->image = NULL;
+	}
+	weston_buffer_reference(&ps->buffer_ref, NULL,
+				BUFFER_WILL_NOT_BE_ACCESSED);
+	weston_buffer_release_reference(&ps->buffer_release_ref, NULL);
+}
+
 static void
 pixman_renderer_attach(struct weston_surface *es, struct weston_buffer *buffer)
 {
@@ -929,15 +1169,17 @@ pixman_renderer_attach(struct weston_surface *es, struct weston_buffer *buffer)
 		return;
 	}
 
-	if (buffer->type != WESTON_BUFFER_SHM) {
-		weston_log("Pixman renderer supports only SHM buffers\n");
+	if (buffer->type == WESTON_BUFFER_DMABUF) {
+		pixman_renderer_attach_dmabuf(es, buffer, buffer->dmabuf);
+	} else if (buffer->type == WESTON_BUFFER_SHM) {
+		pixman_renderer_attach_shm(es, buffer);
+	} else {
+		weston_log("Pixman renderer supports only SHM and dmabuf buffers\n");
 		weston_buffer_reference(&ps->buffer_ref, NULL,
 					BUFFER_WILL_NOT_BE_ACCESSED);
 		weston_buffer_release_reference(&ps->buffer_release_ref, NULL);
 		return;
 	}
-
-	pixman_renderer_attach_shm(es, buffer);
 
 	ps->buffer_destroy_listener.notify =
 		buffer_state_handle_buffer_destroy;
@@ -1030,6 +1272,7 @@ pixman_renderer_destroy(struct weston_compositor *ec)
 
 	wl_signal_emit(&pr->destroy_signal, pr);
 	weston_binding_destroy(pr->debug_binding);
+	weston_drm_format_array_fini(&pr->supported_formats);
 	free(pr);
 	bm_dev_free(handle);
 	bm_vg_lite_close(0);
@@ -1176,6 +1419,9 @@ pixman_renderer_init(struct weston_compositor *ec)
 		pixman_renderer_surface_copy_content;
 	renderer->base.type = WESTON_RENDERER_PIXMAN;
 	renderer->base.pixman = &pixman_renderer_interface;
+	renderer->base.import_dmabuf = pixman_renderer_import_dmabuf;
+	renderer->base.get_supported_formats =
+		pixman_renderer_get_supported_formats;
 	ec->renderer = &renderer->base;
 	ec->capabilities |= WESTON_CAP_ROTATION_ANY;
 	ec->capabilities |= WESTON_CAP_VIEW_CLIP_MASK;
@@ -1187,6 +1433,17 @@ pixman_renderer_init(struct weston_compositor *ec)
 	bm_dev_request(&handle, 0);
 	bm_vg_lite_init(0, 1920, 1080);
 	bm_vg_lite_init(1, 1920, 1080);
+
+	/* Advertise dmabuf formats for zero-copy client import. */
+	weston_drm_format_array_init(&renderer->supported_formats);
+	for (i = 0; i < ARRAY_LENGTH(pixman_dmabuf_formats); i++) {
+		struct weston_drm_format *fmt;
+		fmt = weston_drm_format_array_add_format(
+			&renderer->supported_formats, pixman_dmabuf_formats[i]);
+		if (fmt)
+			weston_drm_format_add_modifier(fmt,
+				DRM_FORMAT_MOD_LINEAR);
+	}
 
 	info_argb8888 = pixel_format_get_info_shm(WL_SHM_FORMAT_ARGB8888);
 	info_xrgb8888 = pixel_format_get_info_shm(WL_SHM_FORMAT_XRGB8888);
@@ -1338,11 +1595,24 @@ pixman_renderer_create_image_from_ptr(struct weston_output *output,
 	return &renderbuffer->base;
 }
 
+static bm_image_format_ext
+pixman_renderer_output_bm_format(const struct pixel_format_info *format)
+{
+	if (format && format->format == DRM_FORMAT_RGB888)
+		return FORMAT_RGB_PACKED;
+	if (format && format->format == DRM_FORMAT_BGR888)
+		return FORMAT_BGR_PACKED;
+
+	return FORMAT_ARGB_PACKED;
+}
+
+/* dtr = device address: a real bm device_addr (heap1, avoids per-blit dmabuf map)
+ * or a dmabuf fd (CMA fallback). bm_mem_from_device picks the path by magnitude. */
 static struct weston_renderbuffer *
-pixman_renderer_create_image_from_dmabuf(struct weston_output *output,
+pixman_renderer_create_image_from_dtr(struct weston_output *output,
 				      const struct pixel_format_info *format,
 				      int width, int height, uint32_t *ptr,
-				      int rowstride, int dma_buf_fd)
+				      int rowstride, uint64_t dtr)
 {
 	struct pixman_output_state *po = get_output_state(output);
 	struct pixman_renderbuffer *renderbuffer;
@@ -1361,10 +1631,10 @@ pixman_renderer_create_image_from_dmabuf(struct weston_output *output,
 	}
 
 	renderbuffer->hw_image = malloc(sizeof(bm_image));
-	bm_image_create(handle, height, width, FORMAT_ARGB_PACKED,
+	bm_image_create(handle, height, width,
+		pixman_renderer_output_bm_format(format),
 		DATA_TYPE_EXT_1N_BYTE, renderbuffer->hw_image, &rowstride);
-	input_addr = bm_mem_from_device((unsigned long long)dma_buf_fd,
-		rowstride * height);
+	input_addr = bm_mem_from_device(dtr, rowstride * height);
 	bm_image_attach(renderbuffer->hw_image[0], &input_addr);
 
 	pixman_region32_init(&renderbuffer->base.damage);
@@ -1397,7 +1667,8 @@ pixman_renderer_create_image(struct weston_output *output,
 	}
 
 	renderbuffer->hw_image = malloc(sizeof(bm_image));
-	bm_image_create(handle, height, width, FORMAT_ARGB_PACKED,
+	bm_image_create(handle, height, width,
+		pixman_renderer_output_bm_format(format),
 		DATA_TYPE_EXT_1N_BYTE, renderbuffer->hw_image, &rowstride);
 	bm_image_alloc_dev_mem(renderbuffer->hw_image[0], BMCV_HEAP1_ID);
 
@@ -1429,7 +1700,7 @@ static struct pixman_renderer_interface pixman_renderer_interface = {
 	.output_create = pixman_renderer_output_create,
 	.output_destroy = pixman_renderer_output_destroy,
 	.create_image_from_ptr = pixman_renderer_create_image_from_ptr,
-	.create_image_from_dmabuf = pixman_renderer_create_image_from_dmabuf,
+	.create_image_from_dtr = pixman_renderer_create_image_from_dtr,
 	.create_image = pixman_renderer_create_image,
 	.renderbuffer_get_image = pixman_renderer_renderbuffer_get_image,
 };

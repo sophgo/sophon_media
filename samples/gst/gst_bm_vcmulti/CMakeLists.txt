@@ -53,6 +53,9 @@ elseif("${PLATFORM}" STREQUAL "soc" OR "${PLATFORM}" STREQUAL "pcie_arm64")
         add_compile_options(${FFI_LDFLAGS} ${GST_TAG_LDFLAGS})
 
         link_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../../prebuilt/lib1131/gst)
+        # The prebuilt gst libs symlink to the weston copies (Debian build), whose NEEDED
+        # (libpcre.so.3/libffi.so.8) is outside the toolchain sysroot; -L does not resolve DT_NEEDED.
+        add_link_options(-Wl,-rpath-link,${CMAKE_CURRENT_SOURCE_DIR}/../../../prebuilt/lib1131/gst)
     else()
         link_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../../prebuilt/lib/gst)
     endif()

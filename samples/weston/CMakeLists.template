@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.16)
+cmake_policy(SET CMP0046 NEW)
+
+PROJECT(qt_dmabuf)
+
+# Native board build (the board Qt + libsophon): runtime sophon-qt, headers from
+# sophon-qt-dev (bsp-debs), wayland-scanner/wayland-protocols and libdrm-dev. Not qtbase5-dev.
+
+# Must be built PIE (the board g++ is PIE by default); with a non-PIE toolchain add
+# -fPIE -pie, otherwise &QTimer::timeout misses the moc table and timers never fire.
+
+set(QT5_INC /opt/sophon/sophon-qt-latest/include/qt5)
+set(QT5_VER 5.15.3)
+
+include_directories(
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${QT5_INC} ${QT5_INC}/QtCore ${QT5_INC}/QtGui ${QT5_INC}/QtWidgets
+    ${QT5_INC}/QtGui/${QT5_VER} ${QT5_INC}/QtGui/${QT5_VER}/QtGui
+    /usr/include/libdrm
+    /opt/sophon/libsophon-current/include)
+
+link_directories(
+    /usr/lib/aarch64-linux-gnu
+    /opt/sophon/libsophon-current/lib)
+
+find_program(WAYLAND_SCANNER wayland-scanner)
+set(DMABUF_XML /usr/share/wayland-protocols/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h
+           ${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header ${DMABUF_XML}
+            ${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code ${DMABUF_XML}
+            ${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c
+    DEPENDS ${DMABUF_XML}
+    COMMENT "wayland-scanner: linux-dmabuf-unstable-v1")
+
+set(PROTO_C ${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c)
+set(SYSTEM_LIB pthread stdc++ m)
+
+add_executable(test_qt_dmabuf EXCLUDE_FROM_ALL qtdmabuf.cpp ${PROTO_C})
+target_link_libraries(test_qt_dmabuf Qt5Widgets Qt5Gui Qt5Core wayland-client bmcv bmjpeg bmlib ${SYSTEM_LIB})
+
+add_executable(test_qt_dmabuf_dec EXCLUDE_FROM_ALL qtdmabuf_dec.cpp ${PROTO_C})
+target_link_libraries(test_qt_dmabuf_dec Qt5Widgets Qt5Gui Qt5Core wayland-client bmcv bmjpeg bmlib bmvd ${SYSTEM_LIB})
+
+# needs root (/dev/ion) and weston's wayland socket:
+#   sudo env XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY=wayland-1 QT_QPA_PLATFORM=wayland \
+#        XCURSOR_THEME=DMZ-White XCURSOR_PATH=/usr/share/icons ./test_qt_dmabuf_dec [file.h264]
+# stop the decode sample with SIGTERM; never kill -9 a process that is decoding

@@ -69,7 +69,6 @@ struct {
 	enum weston_renderer_type renderer;
 } renderer_name_map[] = {
 	{ "auto", WESTON_RENDERER_AUTO },
-	{ "gl", WESTON_RENDERER_GL },
 	{ "noop", WESTON_RENDERER_NOOP },
 	{ "pixman", WESTON_RENDERER_PIXMAN },
 };

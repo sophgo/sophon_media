@@ -59,12 +59,22 @@ drm_fb_destroy_dumb(struct drm_fb *fb)
 
 	assert(fb->type == BUFFER_PIXMAN_DUMB);
 
-	if (fb->map && fb->size > 0)
-		munmap(fb->map, fb->size);
+	if (fb->size == 0) {
+		int i;
+		for (i = 0; i < 4; i++) {
+			if (fb->handles[i]) {
+				drmCloseBufferHandle(fb->fd, fb->handles[i]);
+				fb->handles[i] = 0;
+			}
+		}
+	} else {
+		if (fb->map && fb->size > 0)
+			munmap(fb->map, fb->size);
 
-	memset(&destroy_arg, 0, sizeof(destroy_arg));
-	destroy_arg.handle = fb->handles[0];
-	drmIoctl(fb->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_arg);
+		memset(&destroy_arg, 0, sizeof(destroy_arg));
+		destroy_arg.handle = fb->handles[0];
+		drmIoctl(fb->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_arg);
+	}
 
 	drm_fb_destroy(fb);
 }
@@ -320,6 +330,56 @@ err_bo:
 	memset(&destroy_arg, 0, sizeof(destroy_arg));
 	destroy_arg.handle = create_arg.handle;
 	drmIoctl(device->drm.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_arg);
+err_fb:
+	free(fb);
+	return NULL;
+}
+
+/* Framebuffer from an external dma-buf fd (bmlib heap1 output): import to a GEM handle, AddFB2.
+ * The dma-buf must be physically contiguous (CMA PRIME import requires it). */
+struct drm_fb *
+drm_fb_create_import(struct drm_device *device, int dmabuf_fd,
+		     int width, int height, uint32_t format, int stride)
+{
+	struct drm_fb *fb;
+	int ret;
+
+	fb = zalloc(sizeof *fb);
+	if (!fb)
+		return NULL;
+	fb->refcnt = 1;
+	fb->type = BUFFER_PIXMAN_DUMB;
+	fb->modifier = DRM_FORMAT_MOD_INVALID;
+	fb->format = pixel_format_get_info(format);
+	if (!fb->format) {
+		weston_log("drm_fb_create_import: unknown format 0x%x\n", format);
+		goto err_fb;
+	}
+
+	fb->fd = device->drm.fd;
+	fb->width = width;
+	fb->height = height;
+	fb->num_planes = 1;
+	fb->size = 0;
+
+	ret = drmPrimeFDToHandle(fb->fd, dmabuf_fd, &fb->handles[0]);
+	if (ret != 0) {
+		weston_log("drm_fb_create_import: drmPrimeFDToHandle failed: %s\n",
+			   strerror(errno));
+		goto err_fb;
+	}
+	fb->strides[0] = stride;
+
+	if (drm_fb_addfb(device, fb) != 0) {
+		weston_log("drm_fb_create_import: AddFB2 failed: %s\n",
+			   strerror(errno));
+		goto err_handle;
+	}
+
+	return fb;
+
+err_handle:
+	drmCloseBufferHandle(fb->fd, fb->handles[0]);
 err_fb:
 	free(fb);
 	return NULL;

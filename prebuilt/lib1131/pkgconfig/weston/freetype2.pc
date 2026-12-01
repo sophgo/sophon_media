@@ -1,0 +1,14 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: FreeType 2
+URL: https://freetype.org
+Description: A free, high-quality, and portable font engine.
+Version: 24.1.18
+Requires:
+Requires.private: zlib, libpng, libbrotlidec
+Libs: -L${libdir} -lfreetype
+Libs.private:
+Cflags: -I${includedir}/freetype2

@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${prefix}
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: XCB Shm
+Description: XCB Shm Extension
+Version: 1.14
+Requires.private: xcb
+Libs: -L${libdir} -lxcb-shm
+Cflags: -I${includedir}

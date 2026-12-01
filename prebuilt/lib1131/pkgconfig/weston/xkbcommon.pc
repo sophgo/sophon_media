@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: xkbcommon
+Description: XKB API common to servers and clients
+Version: 1.4.0
+Libs: -L${libdir} -lxkbcommon
+Cflags: -I${includedir}

@@ -41,10 +41,7 @@
 #include "linux-explicit-synchronization.h"
 #include "pixel-formats.h"
 #include "pixman-renderer.h"
-#include "renderer-gl/gl-renderer.h"
-#include "gl-borders.h"
 #include "shared/weston-drm-fourcc.h"
-#include "shared/weston-egl-ext.h"
 #include "shared/cairo-util.h"
 #include "shared/xalloc.h"
 #include "linux-dmabuf.h"
@@ -78,9 +75,6 @@ struct headless_output {
 	struct weston_renderbuffer *renderbuffer;
 
 	struct frame *frame;
-	struct {
-		struct weston_gl_borders borders;
-	} gl;
 };
 
 static const uint32_t headless_formats[] = {
@@ -139,18 +133,6 @@ finish_frame_handler(void *data)
 	return 1;
 }
 
-static void
-headless_output_update_gl_border(struct headless_output *output)
-{
-	if (!output->frame)
-		return;
-	if (!(frame_status(output->frame) & FRAME_STATUS_REPAINT))
-		return;
-
-	weston_gl_borders_update(&output->gl.borders, output->frame,
-				 &output->base);
-}
-
 static int
 headless_output_repaint(struct weston_output *output_base,
 		       pixman_region32_t *damage)
@@ -162,8 +144,6 @@ headless_output_repaint(struct weston_output *output_base,
 
 	ec = output->base.compositor;
 
-	headless_output_update_gl_border(output);
-
 	ec->renderer->repaint_output(&output->base, damage,
 				     output->renderbuffer);
 
@@ -173,22 +153,6 @@ headless_output_repaint(struct weston_output *output_base,
 	wl_event_source_timer_update(output->finish_frame_timer, 16);
 
 	return 0;
-}
-
-static void
-headless_output_disable_gl(struct headless_output *output)
-{
-	struct weston_compositor *compositor = output->base.compositor;
-	const struct weston_renderer *renderer = compositor->renderer;
-
-	weston_gl_borders_fini(&output->gl.borders, &output->base);
-
-	renderer->gl->output_destroy(&output->base);
-
-	if (output->frame) {
-		frame_destroy(output->frame);
-		output->frame = NULL;
-	}
 }
 
 static void
@@ -218,7 +182,6 @@ headless_output_disable(struct weston_output *base)
 
 	switch (b->compositor->renderer->type) {
 	case WESTON_RENDERER_GL:
-		headless_output_disable_gl(output);
 		break;
 	case WESTON_RENDERER_PIXMAN:
 		headless_output_disable_pixman(output);
@@ -244,55 +207,6 @@ headless_output_destroy(struct weston_output *base)
 
 	assert(!output->frame);
 	free(output);
-}
-
-static int
-headless_output_enable_gl(struct headless_output *output)
-{
-	struct headless_backend *b = output->backend;
-	const struct weston_renderer *renderer = b->compositor->renderer;
-	const struct weston_mode *mode = output->base.current_mode;
-	struct gl_renderer_pbuffer_options options = {
-		.formats = b->formats,
-		.formats_count = b->formats_count,
-	};
-
-	if (b->decorate) {
-		/*
-		 * Start with a dummy exterior size and then resize, because
-		 * there is no frame_create() with interior size.
-		 */
-		output->frame = frame_create(b->theme, 100, 100,
-					     FRAME_BUTTON_CLOSE, NULL, NULL);
-		if (!output->frame) {
-			weston_log("failed to create frame for output\n");
-			return -1;
-		}
-		frame_resize_inside(output->frame, mode->width, mode->height);
-
-		options.fb_size.width = frame_width(output->frame);
-		options.fb_size.height = frame_height(output->frame);
-		frame_interior(output->frame, &options.area.x, &options.area.y,
-			       &options.area.width, &options.area.height);
-	} else {
-		options.area.x = 0;
-		options.area.y = 0;
-		options.area.width = mode->width;
-		options.area.height = mode->height;
-		options.fb_size.width = mode->width;
-		options.fb_size.height = mode->height;
-	}
-
-	if (renderer->gl->output_pbuffer_create(&output->base, &options) < 0) {
-		weston_log("failed to create gl renderer output state\n");
-		if (output->frame) {
-			frame_destroy(output->frame);
-			output->frame = NULL;
-		}
-		return -1;
-	}
-
-	return 0;
 }
 
 static int
@@ -351,7 +265,7 @@ headless_output_enable(struct weston_output *base)
 
 	switch (b->compositor->renderer->type) {
 	case WESTON_RENDERER_GL:
-		ret = headless_output_enable_gl(output);
+		ret = -1;
 		break;
 	case WESTON_RENDERER_PIXMAN:
 		ret = headless_output_enable_pixman(output);
@@ -549,19 +463,10 @@ headless_backend_create(struct weston_compositor *compositor,
 	b->formats = pixel_format_get_array(headless_formats, b->formats_count);
 
 	switch (config->renderer) {
-	case WESTON_RENDERER_GL: {
-		const struct gl_renderer_display_options options = {
-			.egl_platform = EGL_PLATFORM_SURFACELESS_MESA,
-			.egl_native_display = NULL,
-			.egl_surface_type = EGL_PBUFFER_BIT,
-			.formats = b->formats,
-			.formats_count = b->formats_count,
-		};
-		ret = weston_compositor_init_renderer(compositor,
-						      WESTON_RENDERER_GL,
-						      &options.base);
+	case WESTON_RENDERER_GL:
+		weston_log("headless: GL renderer is not supported\n");
+		ret = -1;
 		break;
-	}
 	case WESTON_RENDERER_PIXMAN:
 		if (config->decorate) {
 			weston_log("Error: Pixman renderer does not support decorations.\n");

@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: libdrm
+Description: Userspace interface to kernel DRM services
+Version: 2.4.113
+Libs: -L${libdir} -ldrm
+Libs.private: -lm
+Cflags: -I${includedir} -I${includedir}/libdrm

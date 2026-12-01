@@ -1,0 +1,123 @@
+--- a/src/client/qwaylandshmbackingstore.cpp
++++ b/src/client/qwaylandshmbackingstore.cpp
+@@ -63,6 +63,9 @@
+ #  endif
+ #endif
+ 
++bm_handle_t handle = NULL;
++static inline int align_up_64(int x) { return (x + 63) & ~((int)63); }
++
+ QT_BEGIN_NAMESPACE
+ 
+ namespace QtWaylandClient {
+@@ -70,10 +73,15 @@
+ QWaylandShmBuffer::QWaylandShmBuffer(QWaylandDisplay *display,
+                      const QSize &size, QImage::Format format, int scale)
+ {
+-    int stride = size.width() * 4;
++    int stride = align_up_64(size.width() * 4);
+     int alloc = stride * size.height();
++    uchar *data;
++    bm_image_format_info_t *info;
+     int fd = -1;
+ 
++    if (!handle)
++        bm_dev_request(&handle, 0);
++
+ #ifdef SYS_memfd_create
+     fd = syscall(SYS_memfd_create, "wayland-shm", MFD_CLOEXEC);
+ #endif
+@@ -98,30 +106,45 @@
+ 
+     // map ourselves: QFile::map() will unmap when the object is destroyed,
+     // but we want this mapping to persist (unmapping in destructor)
+-    uchar *data = (uchar *)
++    shm_data = (uchar *)
+             mmap(nullptr, alloc, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+-    if (data == (uchar *) MAP_FAILED) {
++    if (shm_data == (uchar *) MAP_FAILED) {
+         qErrnoWarning("QWaylandShmBuffer: mmap failed");
+         return;
+     }
+-
+     QWaylandShm* shm = display->shm();
+     wl_shm_format wl_format = shm->formatFrom(format);
++
++    info = (bm_image_format_info_t *)shm_data;
++    bm_image_create(handle, size.height(), size.width(), FORMAT_ARGB_PACKED,
++        DATA_TYPE_EXT_1N_BYTE, &hwImage, &stride);
++    bm_image_alloc_dev_mem(hwImage, BMCV_HEAP1_ID);
++    bm_image_get_format_info(&hwImage, info);
++	info->plane_data[3].flags.rawflags = 0x1686a200;
++
++	bm_mem_mmap_device_mem(handle, info->plane_data,
++		(unsigned long long*)&data);
++
+     mImage = QImage(data, size.width(), size.height(), stride, format);
+     mImage.setDevicePixelRatio(qreal(scale));
+ 
+     mShmPool = wl_shm_create_pool(shm->object(), fd, alloc);
+     init(wl_shm_pool_create_buffer(mShmPool,0, size.width(), size.height(),
+                                        stride, wl_format));
++
+ }
+ 
+ QWaylandShmBuffer::~QWaylandShmBuffer(void)
+ {
+     delete mMarginsImage;
+-    if (mImage.constBits())
+-        munmap((void *) mImage.constBits(), mImage.sizeInBytes());
++    if (mImage.constBits()) {
++        munmap((void *) shm_data, mImage.sizeInBytes());
++        bm_mem_unmap_device_mem(handle, (void *) mImage.constBits(), mImage.sizeInBytes());
++    }
+     if (mShmPool)
+         wl_shm_pool_destroy(mShmPool);
++    if (hwImage.image_private)
++        bm_image_destroy(&hwImage);
+ }
+ 
+ QImage *QWaylandShmBuffer::imageInsideMargins(const QMargins &marginsIn)
+@@ -232,6 +255,8 @@
+         updateDecorations();
+ 
+     mFrontBuffer = mBackBuffer;
++    bm_image_format_info_t *info = (bm_image_format_info_t *)mFrontBuffer->get_shm_data();
++    bm_mem_flush_device_mem(handle, info->plane_data);
+ 
+     QMargins margins = windowDecorationMargins();
+     waylandWindow()->safeCommit(mFrontBuffer, region.translated(margins.left(), margins.top()));
+--- a/src/client/qwaylandshmbackingstore_p.h
++++ b/src/client/qwaylandshmbackingstore_p.h
+@@ -57,6 +57,7 @@
+ #include <QtGui/QImage>
+ #include <qpa/qplatformwindow.h>
+ #include <QMutex>
++#include "bmcv_api_ext.h"
+ 
+ #include <list>
+ 
+@@ -76,11 +77,14 @@
+     QSize size() const override { return mImage.size(); }
+     int scale() const override { return int(mImage.devicePixelRatio()); }
+     QImage *image() { return &mImage; }
+-
++    bm_image *hw_image() { return &hwImage; }
++    uint8_t *get_shm_data() { return shm_data; }
+     QImage *imageInsideMargins(const QMargins &margins);
+ private:
+     QImage mImage;
++    bm_image hwImage;
+     struct wl_shm_pool *mShmPool = nullptr;
++    uint8_t *shm_data = nullptr;
+     QMargins mMargins;
+     QImage *mMarginsImage = nullptr;
+ };
+@@ -115,7 +119,6 @@
+ private:
+     void updateDecorations();
+     QWaylandShmBuffer *getBuffer(const QSize &size);
+-
+     QWaylandDisplay *mDisplay = nullptr;
+     std::list<QWaylandShmBuffer *> mBuffers;
+     QWaylandShmBuffer *mFrontBuffer = nullptr;

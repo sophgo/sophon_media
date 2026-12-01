@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../../weston
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: expat
+Description: expat XML parser
+Version: 2.4.8
+Libs: -L${libdir} -lexpat
+Cflags: -I${includedir}

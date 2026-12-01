@@ -44,7 +44,6 @@ srcs_drm = [
 ]
 
 deps_drm = [
-	dep_egl, # optional
 	dep_libm,
 	dep_libdl,
 	dep_libshared,
@@ -54,24 +53,9 @@ deps_drm = [
 	dep_libinput_backend,
 	dependency('libudev', version: '>= 136'),
 	dep_libdisplay_info,
-	dep_backlight
+	dep_backlight,
+	dep_libbmlib
 ]
-
-if get_option('renderer-gl')
-	dep_gbm = dependency('gbm', required: false)
-	if not dep_gbm.found()
-		error('drm-backend with GL renderer requires gbm which was not found. Or, you can use \'-Drenderer-gl=false\'.')
-	endif
-	if dep_gbm.version().version_compare('>= 17.1')
-		config_h.set('HAVE_GBM_MODIFIERS', '1')
-	endif
-	if dep_gbm.version().version_compare('>= 17.2')
-		config_h.set('HAVE_GBM_FD_IMPORT', '1')
-	endif
-	deps_drm += dep_gbm
-	srcs_drm += 'drm-gbm.c'
-	config_h.set('BUILD_DRM_GBM', '1')
-endif
 
 if get_option('backend-drm-screencast-vaapi')
 	foreach name : [ 'libva', 'libva-drm' ]
@@ -85,14 +69,6 @@ if get_option('backend-drm-screencast-vaapi')
 	srcs_drm += 'vaapi-recorder.c'
 	deps_drm += dependency('threads')
 	config_h.set('BUILD_VAAPI_RECORDER', '1')
-endif
-
-if get_option('remoting') or get_option('pipewire')
-	if not get_option('renderer-gl')
-		error('DRM virtual requires renderer-gl.')
-	endif
-	srcs_drm += 'drm-virtual.c'
-	config_h.set('BUILD_DRM_VIRTUAL', '1')
 endif
 
 plugin_drm = shared_library(

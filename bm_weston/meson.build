@@ -148,13 +148,24 @@ dep_libdrm_headers = dep_libdrm.partial_dependency(compile_args: true)
 dep_threads = dependency('threads')
 
 dep_lcms2 = dependency('lcms2', version: '>= 2.9', required: false)
+sophon_incdir = get_option('sophon-incdir')
+sophon_libdir = get_option('sophon-libdir')
+sophon_bmcv_dir = get_option('sophon-bmcv-dir')
+sophon_bmjpeg_dir = get_option('sophon-bmjpeg-dir')
+sophon_inc_args = []
+foreach d : sophon_incdir
+  sophon_inc_args += '-I' + d
+endforeach
+sophon_bmcv_link = (sophon_bmcv_dir != '' ? ['-L' + sophon_bmcv_dir] : []) + \
+                   (sophon_bmjpeg_dir != '' ? ['-L' + sophon_bmjpeg_dir] : []) + \
+                   (sophon_bmcv_dir != '' ? [] : ['-L' + sophon_libdir])
 dep_libbmlib = declare_dependency(
-  link_args : ['-L/opt/sophon/libsophon-current/lib/', '-lbmlib'],
-  include_directories : include_directories('/opt/sophon/libsophon-current/include/')
+  link_args : ['-L' + sophon_libdir, '-lbmlib'],
+  compile_args : sophon_inc_args
 )
 dep_libbmcv = declare_dependency(
-  link_args : ['-L/opt/sophon/libsophon-current/lib/', '-lbmcv'],
-  include_directories : include_directories('/opt/sophon/libsophon-current/include/')
+  link_args : sophon_bmcv_link + ['-lbmcv'],
+  compile_args : sophon_inc_args
 )
 
 prog_python = import('python').find_installation('python3')

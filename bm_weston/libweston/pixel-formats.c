@@ -223,12 +223,24 @@ static const struct pixel_format_info pixel_format_table[] = {
 	{
 		DRM_FORMAT(RGB888),
 		BITS_RGBA_FIXED(8, 8, 8, 0),
+		.addfb_legacy_depth = 24,
 		.bpp = 24,
+	#if __BYTE_ORDER == __LITTLE_ENDIAN
+		PIXMAN_FMT(r8g8b8),
+	#else
+		PIXMAN_FMT(b8g8r8),
+	#endif
 	},
 	{
 		DRM_FORMAT(BGR888),
 		BITS_RGBA_FIXED(8, 8, 8, 0),
+		.addfb_legacy_depth = 24,
 		.bpp = 24,
+	#if __BYTE_ORDER == __LITTLE_ENDIAN
+		PIXMAN_FMT(b8g8r8),
+	#else
+		PIXMAN_FMT(r8g8b8),
+	#endif
 		GL_FORMAT(GL_RGB),
 		GL_TYPE(GL_UNSIGNED_BYTE),
 	},

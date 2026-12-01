@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../../weston
+exec_prefix=${prefix}
+libdir=${prefix}
+includedir=${prefix}/../../include/weston
+
+Name: libffi
+Description: Library supporting Foreign Function Interfaces
+Version: 3.4.2
+Libs: -lffi -L${libdir}
+Cflags: -I${includedir}

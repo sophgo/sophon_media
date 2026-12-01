@@ -1,0 +1,7 @@
+prefix=${pcfiledir}/../../weston
+includedir=${prefix}/../../include/weston
+
+Name: RenderProto
+Description: Render extension headers
+Version: 0.11.1
+Cflags: -I${includedir}

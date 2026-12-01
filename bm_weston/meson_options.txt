@@ -65,13 +65,6 @@ option(
 )
 
 option(
-	'renderer-gl',
-	type: 'boolean',
-	value: true,
-	description: 'Weston renderer: EGL / OpenGL ES 2.x'
-)
-
-option(
 	'xwayland',
 	type: 'boolean',
 	value: true,
@@ -233,4 +226,32 @@ option(
 	type: 'boolean',
 	value: false,
 	description: 'Generate documentation'
+)
+
+option(
+	'sophon-incdir',
+	type: 'array',
+	value: ['/opt/sophon/libsophon-current/include'],
+	description: 'Include dirs for sophon bmlib/bmcv headers (override for cross builds; cross builds point these at the libsophav source tree instead of vendoring copies)'
+)
+
+option(
+	'sophon-libdir',
+	type: 'string',
+	value: '/opt/sophon/libsophon-current/lib',
+	description: 'Library dir for sophon bmlib/bmcv (override for cross builds)'
+)
+
+option(
+	'sophon-bmcv-dir',
+	type: 'string',
+	value: '',
+	description: 'Dir with the freshly built libbmcv.so from the libsophav build tree (cross builds)'
+)
+
+option(
+	'sophon-bmjpeg-dir',
+	type: 'string',
+	value: '',
+	description: 'Dir with the freshly built libbmjpeg.so (satisfies bmcv bm_jpu_* link deps)'
 )

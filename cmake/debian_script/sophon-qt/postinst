@@ -1,0 +1,8 @@
+#!/bin/sh
+# sophon-qt: Qt libs sit on the standard path (refresh the ldconfig cache); third-party libs
+# live in /opt/sophon/sophon-qt_<ver>/lib and are found via rpath. Also (re)create -latest.
+set -e
+ldconfig || true
+VER_DIR=$(ls -d /opt/sophon/sophon-qt_* 2>/dev/null | sort -V | tail -1)
+[ -n "$VER_DIR" ] && ln -sfn "$VER_DIR" /opt/sophon/sophon-qt-latest
+exit 0

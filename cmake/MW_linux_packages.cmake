@@ -143,6 +143,14 @@ else()
     SET(CPACK_DEBIAN_SOPHON-GSTREAMER_PACKAGE_DEPENDS       "sophon${MW_POSTFIX}-libsophon (>= ${COMPATIBLE_VERSION})")
     SET(CPACK_DEBIAN_SOPHON-GSTREAMER-DEV_PACKAGE_DEPENDS   "${CPACK_DEBIAN_PACKAGE_NAME}-sophon-gstreamer (= ${CPACK_DEBIAN_PACKAGE_VERSION})")
     SET(CPACK_DEBIAN_SOPHON-SAMPLE_PACKAGE_DEPENDS          "${CPACK_DEBIAN_PACKAGE_NAME}-sophon-ffmpeg (>= ${CPACK_DEBIAN_PACKAGE_VERSION}), ${CPACK_DEBIAN_PACKAGE_NAME}-sophon-opencv (>= ${CPACK_DEBIAN_PACKAGE_VERSION})${LIBISP_DEPENDS}")
+    # sophon-weston bundles its GUI libs ($ORIGIN rpath); only needs libsophon
+    # (bmcv/bmlib) + base system libs that bundled libsystemd links against.
+    SET(CPACK_DEBIAN_SOPHON-WESTON_PACKAGE_DEPENDS          "sophon${MW_POSTFIX}-libsophon (>= ${COMPATIBLE_VERSION}), libc6 (>= 2.19), libcap2, libgcrypt20, liblz4-1, liblzma5, libzstd1")
+    # sophon-qt: Qt libs on the standard path and third-party libs carried with rpath, so it needs
+    # only base system deps. Same names/paths as qt5.15.3-base and distro Qt: Conflicts allows one.
+    SET(CPACK_DEBIAN_SOPHON-QT_PACKAGE_DEPENDS              "sophon${MW_POSTFIX}-libsophon (>= ${COMPATIBLE_VERSION}), libc6 (>= 2.34), libstdc++6, ${CPACK_DEBIAN_PACKAGE_NAME}-sophon-weston, libbrotli1, libdrm2, libfontconfig1, libfreetype6, libglib2.0-0, libgssapi-krb5-2, libpng16-16, libsystemd0, libudev1, libuuid1, libx11-6, libxau6, libxcb1, libxdmcp6")
+    SET(CPACK_DEBIAN_SOPHON-QT-DEV_PACKAGE_DEPENDS          "${CPACK_DEBIAN_PACKAGE_NAME}-sophon-qt (= ${CPACK_DEBIAN_PACKAGE_VERSION})")
+    SET(CPACK_DEBIAN_SOPHON-QT_PACKAGE_CONFLICTS            "qt5.15.3-base, libqt5core5a, libqt5gui5, libqt5gui5-gles, libqt5widgets5, libqt5network5, libqt5dbus5, libqt5waylandclient5, qtwayland5")
 
     SET(CPACK_DEBIAN_SOPHON-FFMPEG_PACKAGE_CONTROL_EXTRA
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-ffmpeg/postinst
@@ -172,6 +180,15 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-sample/postinst
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-sample/prerm
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-sample/postrm)
+
+    SET(CPACK_DEBIAN_SOPHON-WESTON_PACKAGE_CONTROL_EXTRA
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-weston/postinst
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-weston/prerm
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-weston/postrm)
+
+    SET(CPACK_DEBIAN_SOPHON-QT_PACKAGE_CONTROL_EXTRA
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-qt/postinst
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/debian_script/sophon-qt/prerm)
 endif()
 
 # remove unspecified component introduced by libyuv
@@ -215,7 +232,7 @@ add_custom_target(OPENCV_DEB_SCRIPTS ALL
     COMMAND echo "rm -f /etc/profile.d/sophon-opencv-autoconf.sh" >> sophon-opencv/prerm
     # post-remove
     COMMAND echo "rm -f ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-opencv-latest" > sophon-opencv/postrm
-    COMMAND echo "latest=\$(ls -dr ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-opencv_* 1>/dev/null | head -n 1)" >> sophon-opencv/postrm VERBATIM
+    COMMAND echo "latest=\$(ls -dr ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-opencv_* 2>/dev/null | head -n 1)" >> sophon-opencv/postrm VERBATIM
     COMMAND echo "if [ -n \"\${latest}\" ]; then ln -s \${latest} ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-opencv-latest; fi" >> sophon-opencv/postrm
     COMMAND echo >> sophon-opencv/postrm
     #COMMAND echo "rm -f ${CPACK_PACKAGING_INSTALL_PREFIX}/opencv-bmcpu-latest" >> sophon-opencv/postrm
@@ -287,7 +304,7 @@ add_custom_target(SAMPLES_DEB_SCRIPTS ALL
     COMMAND echo >> sophon-sample/postinst
     COMMAND echo "cp -f ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-sample-latest/data/sophon-sample-autoconf.sh /etc/profile.d/" >> sophon-sample/postinst
     # pre-remove
-    COMMAND echo "rm -f /etc/profile.d/sophon-sample-autoconf.sh" >> sophon-sample/prerm
+    COMMAND echo "rm -f /etc/profile.d/sophon-sample-autoconf.sh" > sophon-sample/prerm
     # post-remove
     COMMAND echo "rm -f ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-sample-latest" > sophon-sample/postrm
     COMMAND echo "latest=\$(ls -dr ${CPACK_PACKAGING_INSTALL_PREFIX}/sophon-sample_* 2>/dev/null | head -n 1)" >> sophon-sample/postrm VERBATIM

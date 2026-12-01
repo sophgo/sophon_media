@@ -82,16 +82,6 @@ srcs_libweston = [
 subdir('desktop')
 subdir('shell-utils')
 
-if get_option('renderer-gl')
-	dep_egl = dependency('egl', required: false)
-	if not dep_egl.found()
-		error('libweston + gl-renderer requires egl which was not found. Or, you can use \'-Drenderer-gl=false\'.')
-	endif
-	deps_libweston += dep_egl
-else
-	dep_egl = dependency('', required: false)
-endif
-
 if get_option('backend-vnc')
 	dep_pam = dependency('pam', required: false)
 	if not dep_pam.found()
@@ -245,25 +235,7 @@ dep_vertex_clipping = declare_dependency(
 	include_directories: include_directories('.')
 )
 
-lib_gl_borders = static_library(
-	'gl-borders',
-	'gl-borders.c',
-	include_directories: common_inc,
-	dependencies: [
-		dep_lib_cairo_shared,
-		dep_egl, # for gl-renderer.h
-		deps_for_libweston_users,
-	],
-	build_by_default: false,
-	install: false
-)
-dep_lib_gl_borders = declare_dependency(
-	link_with: lib_gl_borders,
-	dependencies: dep_lib_cairo_shared
-)
-
 subdir('color-lcms')
-subdir('renderer-gl')
 subdir('backend-drm')
 subdir('backend-headless')
 subdir('backend-pipewire')

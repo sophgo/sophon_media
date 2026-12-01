@@ -54,6 +54,30 @@ else()
     set(ENABLE_ISP OFF)
 endif()
 
+# sophon-weston (Wayland compositor, pixman+bmcv, no OpenGL) only makes sense on
+# the SoC (needs the DRM display + bmcv/TDE). pcie modes are accelerator-only.
+if("${PLATFORM}" STREQUAL "soc")
+    option(ENABLE_WESTON "Build sophon-weston deb" ON)
+else()
+    option(ENABLE_WESTON "Build sophon-weston deb" OFF)
+endif()
+
+# sophon-qt (Qt 5.15.3 runtime, replacing the image-built qt5.15.3-base) is display side only
+if("${PLATFORM}" STREQUAL "soc")
+    option(ENABLE_QT "Build sophon-qt runtime deb" ON)
+else()
+    option(ENABLE_QT "Build sophon-qt runtime deb" OFF)
+endif()
+
+# meson, patchelf and wayland-scanner are not installed on the build host: use the copies shipped
+# under prebuilt/lib1131 (searched first). Before any add_subdirectory(): samples/ looks them up.
+if(ENABLE_WESTON OR ENABLE_QT)
+    list(INSERT CMAKE_PROGRAM_PATH 0
+        ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/lib1131/meson/bin
+        ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/lib1131/patchelf/bin
+        ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/lib1131/wayland-scanner/bin)
+endif()
+
 if("${DEBUG}" STREQUAL "on")
     add_compile_options(-O0 -Wall -g -ggdb)
     set(CMAKE_BUILD_TYPE Debug)
@@ -122,6 +146,15 @@ else()
 endif()
 
 add_subdirectory(bm_gstreamer)
+
+if(ENABLE_WESTON)
+    add_subdirectory(bm_weston)
+endif()
+
+if(ENABLE_QT)
+    # component and Qt material live in prebuilt/lib1131/qt5, so the material cross-links as is
+    add_subdirectory(prebuilt/lib1131/qt5)
+endif()
 
 include(cmake/MW_linux_packages.cmake)
 

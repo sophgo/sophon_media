@@ -1,0 +1,14 @@
+--- a/src/client/qwaylanddisplay.cpp
++++ b/src/client/qwaylanddisplay.cpp
+@@ -520,7 +520,10 @@
+     if (disabled)
+         return false;
+ 
+-    static bool integrationSupport = clientBufferIntegration() && clientBufferIntegration()->supportsWindowDecoration();
++    // sophon a2 (no-GPU weston): SHM-based CSD (bradient) needs no client buffer integration,
++    // so allow decorations even when there is no EGL/GL integration (would otherwise be false).
++    static bool integrationSupport = clientBufferIntegration()
++        ? clientBufferIntegration()->supportsWindowDecoration() : true;
+     return integrationSupport;
+ }
+ 

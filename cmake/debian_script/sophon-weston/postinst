@@ -1,0 +1,7 @@
+#!/bin/sh
+# sophon-weston is self-contained (private libs under its own lib/ with $ORIGIN
+# rpath), so no global ld.so.conf entry is needed -- only the -latest symlink.
+set -e
+VER_DIR=$(ls -d /opt/sophon/sophon-weston_* 2>/dev/null | sort -V | tail -1)
+[ -n "$VER_DIR" ] && ln -sfn "$VER_DIR" /opt/sophon/sophon-weston-latest
+exit 0
